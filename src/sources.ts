@@ -32,7 +32,8 @@ function matchesPreferences(job: DiscoveredJob, profile: Profile): boolean {
 
 async function fetchJsonStrict<T>(url: string): Promise<T> {
   const res = await fetch(url, {
-    headers: { "User-Agent": "job-agent-army/0.2 (+cloudflare-worker)" },
+    headers: { "User-Agent": "job-agent-army/0.3 (+cloudflare-worker)" },
+    signal: AbortSignal.timeout(8000),
   });
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} from ${url}`);
@@ -279,6 +280,7 @@ function extractXmlTag(block: string, tag: string): string {
 async function fetchRss(feedUrl: string): Promise<DiscoveredJob[]> {
   const res = await fetch(feedUrl, {
     headers: { "User-Agent": "job-agent-army/0.3 (+cloudflare-worker)" },
+    signal: AbortSignal.timeout(8000),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status} from ${feedUrl}`);
   const xml = await res.text();

@@ -155,6 +155,26 @@ export function buildJobArmyGraph(env: Env, onStep?: StepCallback) {
       async () => {
         const profile = await getProfile(env.DB);
         const qaBank = await listQABank(env.DB);
+
+        // Fast path: if D1 already has plenty of unscored jobs, score them immediately
+        // instead of stalling on re-fetching 12 external boards every click.
+        const existingPending = await listJobs(env.DB, "new", state.maxJobs * 2);
+        if (existingPending.length >= state.maxJobs) {
+          const queue = existingPending.slice(0, state.maxJobs);
+          return {
+            result: {
+              profile,
+              qaBank,
+              discoveredCount: 0,
+              queue,
+              currentIndex: 0,
+              matchedCount: 0,
+              draftedCount: 0,
+            },
+            outputSummary: `Fast-path: pulled ${queue.length} pending job(s) from D1 backlog (${existingPending.length}+ waiting) — skipped re-fetching boards.`,
+          };
+        }
+
         const boardResults = await discoverJobsByBoard(profile);
 
         for (const r of boardResults) {
