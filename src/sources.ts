@@ -1,4 +1,4 @@
-import type { DiscoveredJob, Profile } from "./types";
+import type { AgentRole, BoardAgentResult, DiscoveredJob, Profile } from "./types";
 
 function stripHtml(html: string): string {
   return html
@@ -30,15 +30,46 @@ function matchesPreferences(job: DiscoveredJob, profile: Profile): boolean {
   return included.some((kw) => haystack.includes(kw));
 }
 
-async function fetchJson<T>(url: string): Promise<T | null> {
+async function fetchJsonStrict<T>(url: string): Promise<T> {
+  const res = await fetch(url, {
+    headers: { "User-Agent": "job-agent-army/0.2 (+cloudflare-worker)" },
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} from ${url}`);
+  }
+  return (await res.json()) as T;
+}
+
+async function runBoardAgent(
+  agent: AgentRole,
+  board: string,
+  profile: Profile,
+  fetcher: () => Promise<DiscoveredJob[]>
+): Promise<BoardAgentResult> {
+  const started = Date.now();
   try {
-    const res = await fetch(url, {
-      headers: { "User-Agent": "job-agent-army/0.1 (+cloudflare-worker)" },
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
+    const rawJobs = await fetcher();
+    const matchedJobs = rawJobs.filter((j) => matchesPreferences(j, profile));
+    return {
+      agent,
+      board,
+      fetched: rawJobs.length,
+      matched: matchedJobs.length,
+      latency_ms: Date.now() - started,
+      status: "ok",
+      jobs: matchedJobs,
+    };
+  } catch (err) {
+    return {
+      agent,
+      board,
+      fetched: 0,
+      matched: 0,
+      latency_ms: Date.now() - started,
+      status: "error",
+      error: err instanceof Error ? err.message : String(err),
+      jobs: [],
+    };
   }
 }
 
@@ -53,7 +84,7 @@ async function fetchRemotive(): Promise<DiscoveredJob[]> {
       description: string;
     }>;
   };
-  const data = await fetchJson<Resp>(
+  const data = await fetchJsonStrict<Resp>(
     "https://remotive.com/api/remote-jobs?category=software-dev&limit=25"
   );
   return (data?.jobs ?? []).map((j) => ({
@@ -78,7 +109,7 @@ async function fetchArbeitnow(): Promise<DiscoveredJob[]> {
       description: string;
     }>;
   };
-  const data = await fetchJson<Resp>("https://www.arbeitnow.com/api/job-board-api");
+  const data = await fetchJsonStrict<Resp>("https://www.arbeitnow.com/api/job-board-api");
   return (data?.data ?? []).slice(0, 25).map((j) => ({
     source: "arbeitnow",
     external_id: j.slug,
@@ -100,7 +131,7 @@ async function fetchGreenhouse(board: string): Promise<DiscoveredJob[]> {
       content?: string;
     }>;
   };
-  const data = await fetchJson<Resp>(
+  const data = await fetchJsonStrict<Resp>(
     `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(board)}/jobs?content=true`
   );
   return (data?.jobs ?? []).map((j) => ({
@@ -122,7 +153,7 @@ async function fetchLever(slug: string): Promise<DiscoveredJob[]> {
     categories?: { location?: string };
     descriptionPlain?: string;
   };
-  const data = await fetchJson<LeverJob[]>(
+  const data = await fetchJsonStrict<LeverJob[]>(
     `https://api.lever.co/v0/postings/${encodeURIComponent(slug)}?mode=json`
   );
   return (Array.isArray(data) ? data : []).map((j) => ({
@@ -146,7 +177,7 @@ async function fetchAshby(org: string): Promise<DiscoveredJob[]> {
       descriptionPlain?: string;
     }>;
   };
-  const data = await fetchJson<Resp>(
+  const data = await fetchJsonStrict<Resp>(
     `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(org)}`
   );
   return (data?.jobs ?? []).map((j) => ({
@@ -160,16 +191,36 @@ async function fetchAshby(org: string): Promise<DiscoveredJob[]> {
   }));
 }
 
-export async function discoverJobs(profile: Profile, maxResults = 15): Promise<DiscoveredJob[]> {
-  const tasks: Promise<DiscoveredJob[]>[] = [];
-  if (profile.sources.remotive) tasks.push(fetchRemotive());
-  if (profile.sources.arbeitnow) tasks.push(fetchArbeitnow());
-  for (const b of profile.sources.greenhouse ?? []) tasks.push(fetchGreenhouse(b));
-  for (const l of profile.sources.lever ?? []) tasks.push(fetchLever(l));
-  for (const a of profile.sources.ashby ?? []) tasks.push(fetchAshby(a));
+/**
+ * Runs a dedicated Scout Agent per configured job board in parallel,
+ * returning per-board telemetry (latency, fetched, matched, errors) so
+ * each board agent is individually observable in the Crew Monitor & Traces UI.
+ */
+export async function discoverJobsByBoard(profile: Profile): Promise<BoardAgentResult[]> {
+  const tasks: Promise<BoardAgentResult>[] = [];
 
-  const batches = await Promise.all(tasks);
-  const all = batches.flat();
-  const filtered = all.filter((j) => matchesPreferences(j, profile));
-  return filtered.slice(0, maxResults);
+  if (profile.sources.remotive) {
+    tasks.push(runBoardAgent("Scout: Remotive", "remotive", profile, fetchRemotive));
+  }
+  if (profile.sources.arbeitnow) {
+    tasks.push(runBoardAgent("Scout: Arbeitnow", "arbeitnow", profile, fetchArbeitnow));
+  }
+  for (const b of profile.sources.greenhouse ?? []) {
+    tasks.push(
+      runBoardAgent("Scout: Greenhouse", `greenhouse:${b}`, profile, () => fetchGreenhouse(b))
+    );
+  }
+  for (const l of profile.sources.lever ?? []) {
+    tasks.push(runBoardAgent("Scout: Lever", `lever:${l}`, profile, () => fetchLever(l)));
+  }
+  for (const a of profile.sources.ashby ?? []) {
+    tasks.push(runBoardAgent("Scout: Ashby", `ashby:${a}`, profile, () => fetchAshby(a)));
+  }
+
+  return Promise.all(tasks);
+}
+
+export async function discoverJobs(profile: Profile, maxResults = 15): Promise<DiscoveredJob[]> {
+  const results = await discoverJobsByBoard(profile);
+  return results.flatMap((r) => r.jobs).slice(0, maxResults);
 }

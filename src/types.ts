@@ -99,11 +99,27 @@ export interface RunRecord {
 
 export type AgentRole =
   | "Scout"
+  | "Scout: Remotive"
+  | "Scout: Arbeitnow"
+  | "Scout: Greenhouse"
+  | "Scout: Lever"
+  | "Scout: Ashby"
   | "Matcher"
   | "Writer"
   | "Q&A Strategist"
   | "Applier"
   | "Orchestrator";
+
+export interface BoardAgentResult {
+  agent: AgentRole;
+  board: string;
+  fetched: number;
+  matched: number;
+  latency_ms: number;
+  status: "ok" | "error" | "skipped";
+  error?: string;
+  jobs: DiscoveredJob[];
+}
 
 export type SpanType = "tool" | "llm" | "decision" | "db";
 

@@ -180,15 +180,33 @@ export default {
       const s1 = await createSpan(env.DB, {
         run_id: runId,
         agent_name: "Scout",
-        span_name: "discover_jobs",
+        span_name: "dispatch_board_scouts",
         span_type: "tool",
-        input_summary: "sources=[remotive, arbeitnow, greenhouse:vercel] · keywords=typescript, react, ai",
+        input_summary: "Dispatching 5 parallel board Scout agents (Remotive, Arbeitnow, Greenhouse, Lever, Ashby)",
       });
       await finishSpan(env.DB, s1, {
         status: "ok",
-        latency_ms: 412,
-        output_summary: "Fetched 18 jobs, deduplicated to 3 new postings, queued top 2.",
+        latency_ms: 62,
+        output_summary: "All 5 board Scout agents returned results; deduplicated to 3 new postings.",
       });
+
+      const boardDemoSpans = [
+        { agent: "Scout: Remotive" as const, span: "scan_remotive", ms: 340, out: "Fetched 25 remote dev postings, 6 matched keywords." },
+        { agent: "Scout: Arbeitnow" as const, span: "scan_arbeitnow", ms: 295, out: "Fetched 25 postings, 4 matched keywords." },
+        { agent: "Scout: Greenhouse" as const, span: "scan_greenhouse_vercel", ms: 410, out: "Fetched 14 postings, 3 matched keywords." },
+        { agent: "Scout: Lever" as const, span: "scan_lever_figma", ms: 380, out: "Fetched 11 postings, 2 matched keywords." },
+        { agent: "Scout: Ashby" as const, span: "scan_ashby_linear", ms: 265, out: "Fetched 8 postings, 1 matched keywords." },
+      ];
+      for (const b of boardDemoSpans) {
+        const bs = await createSpan(env.DB, {
+          run_id: runId,
+          agent_name: b.agent,
+          span_name: b.span,
+          span_type: "tool",
+          input_summary: `board=${b.span.replace("scan_", "")} · keywords=typescript, react, ai`,
+        });
+        await finishSpan(env.DB, bs, { status: "ok", latency_ms: b.ms, output_summary: b.out });
+      }
 
       await insertNewJobs(env.DB, [
         {

@@ -226,7 +226,11 @@ export function renderDashboardHtml(): string {
 
   <script>
     const CREW = [
-      { role: 'Scout', step: 'discover_jobs', type: 'TOOL', model: 'Free ATS APIs', goal: 'Pull & dedupe jobs from Remotive, Arbeitnow, Greenhouse, Lever, and Ashby.' },
+      { role: 'Scout: Remotive', step: 'scan_remotive', type: 'TOOL', model: 'Remotive API', goal: 'Dedicated Scout agent monitoring Remotive remote software-dev roles.' },
+      { role: 'Scout: Arbeitnow', step: 'scan_arbeitnow', type: 'TOOL', model: 'Arbeitnow API', goal: 'Dedicated Scout agent scanning Arbeitnow European & remote postings.' },
+      { role: 'Scout: Greenhouse', step: 'scan_greenhouse', type: 'TOOL', model: 'Greenhouse API', goal: 'Dedicated ATS Scout polling configured Greenhouse company boards.' },
+      { role: 'Scout: Lever', step: 'scan_lever', type: 'TOOL', model: 'Lever API', goal: 'Dedicated ATS Scout polling configured Lever company postings.' },
+      { role: 'Scout: Ashby', step: 'scan_ashby', type: 'TOOL', model: 'Ashby API', goal: 'Dedicated ATS Scout polling configured Ashby org job boards.' },
       { role: 'Matcher', step: 'score_fit', type: 'LLM', model: 'gemini-2.0-flash', goal: 'Score candidate-job fit (0-100) and flag skill gaps.' },
       { role: 'Writer', step: 'write_cover_letter', type: 'LLM', model: 'gemini-2.0-flash', goal: 'Draft concise, tailored cover letters for high-fit roles.' },
       { role: 'Q&A Strategist', step: 'draft_application_qa', type: 'LLM', model: 'gemini-2.0-flash', goal: 'Reuse approved Q&A Bank answers and draft missing ones.' },

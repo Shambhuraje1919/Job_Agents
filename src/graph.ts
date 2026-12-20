@@ -8,7 +8,7 @@ import {
   listQABank,
   saveJobAnalysis,
 } from "./db";
-import { discoverJobs } from "./sources";
+import { discoverJobsByBoard } from "./sources";
 import type {
   AgentRole,
   Env,
@@ -139,14 +139,14 @@ export function buildJobArmyGraph(env: Env, onStep?: StepCallback) {
   const modelName = env.GEMINI_MODEL || "gemini-2.0-flash";
   const model = createModel(env);
 
-  // Crew Role 1: Scout Agent — discover new jobs from free APIs and deduplicate in D1
+  // Crew Role 1: Parallel per-board Scout Agents — each job board emits its own observable span
   const scoutNode = async (state: GraphState) =>
     traced(
       env,
       {
         runId: state.runId,
         agentName: "Scout",
-        spanName: "discover_jobs",
+        spanName: "dispatch_board_scouts",
         spanType: "tool",
         inputSummary: `maxJobs=${state.maxJobs}, trigger=${state.triggerType}`,
         onStep,
@@ -154,9 +154,33 @@ export function buildJobArmyGraph(env: Env, onStep?: StepCallback) {
       async () => {
         const profile = await getProfile(env.DB);
         const qaBank = await listQABank(env.DB);
-        const discovered = await discoverJobs(profile, Math.max(state.maxJobs * 3, 15));
+        const boardResults = await discoverJobsByBoard(profile);
+
+        for (const r of boardResults) {
+          const spanId = await createSpan(env.DB, {
+            run_id: state.runId,
+            agent_name: r.agent,
+            span_name: `scan_${r.board.replace(/[^a-z0-9]+/gi, "_").toLowerCase()}`,
+            span_type: "tool",
+            input_summary: `board=${r.board} · keywords=${profile.target_keywords}`,
+          });
+          await finishSpan(env.DB, spanId, {
+            status: r.status,
+            latency_ms: r.latency_ms,
+            output_summary:
+              r.status === "ok"
+                ? `Fetched ${r.fetched} postings, ${r.matched} matched preferences.`
+                : undefined,
+            error_message: r.error ?? null,
+          });
+        }
+
+        const discovered = boardResults
+          .flatMap((r) => r.jobs)
+          .slice(0, Math.max(state.maxJobs * 3, 15));
         const newlyInserted = await insertNewJobs(env.DB, discovered);
         const queue = newlyInserted.slice(0, state.maxJobs);
+        const okBoards = boardResults.filter((r) => r.status === "ok").length;
         return {
           result: {
             profile,
@@ -167,7 +191,7 @@ export function buildJobArmyGraph(env: Env, onStep?: StepCallback) {
             matchedCount: 0,
             draftedCount: 0,
           },
-          outputSummary: `Fetched ${discovered.length} matches, inserted ${newlyInserted.length} new job(s), queued ${queue.length} for evaluation.`,
+          outputSummary: `Dispatched ${boardResults.length} board agent(s) (${okBoards} ok). Inserted ${newlyInserted.length} new job(s), queued ${queue.length}.`,
         };
       }
     );
