@@ -1,0 +1,5 @@
+# Copy this file to .dev.vars for local development.
+# For production, set via: wrangler secret put GEMINI_API_KEY
+GEMINI_API_KEY=your_google_ai_studio_api_key_here
+# Optional: protect write/trigger endpoints and applier polling
+API_TOKEN=change_me_for_production

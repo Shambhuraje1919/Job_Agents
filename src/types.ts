@@ -1,0 +1,98 @@
+export interface Env {
+  DB: D1Database;
+  JOB_AGENT: DurableObjectNamespace;
+  GEMINI_API_KEY: string;
+  GEMINI_MODEL: string;
+  MIN_FIT_SCORE: string;
+  API_TOKEN?: string;
+}
+
+export type JobStatus =
+  | "new"
+  | "skipped"
+  | "review"
+  | "approved"
+  | "applied"
+  | "failed";
+
+export interface SourcesConfig {
+  remotive: boolean;
+  arbeitnow: boolean;
+  greenhouse: string[]; // board tokens, e.g. ["vercel", "stripe"]
+  lever: string[]; // company slugs, e.g. ["figma"]
+  ashby: string[]; // org slugs, e.g. ["linear"]
+}
+
+export interface Profile {
+  id: number;
+  full_name: string;
+  email: string;
+  phone: string;
+  location: string;
+  linkedin_url: string;
+  portfolio_url: string;
+  target_roles: string;
+  target_keywords: string;
+  excluded_keywords: string;
+  resume_text: string;
+  sources: SourcesConfig;
+  updated_at: string;
+}
+
+export interface QADraft {
+  question: string;
+  answer: string;
+  source: "bank" | "generated";
+}
+
+export interface JobRecord {
+  id: string;
+  source: string;
+  external_id: string;
+  title: string;
+  company: string;
+  location: string;
+  url: string;
+  description: string;
+  status: JobStatus;
+  fit_score: number | null;
+  fit_reason: string | null;
+  missing_skills: string | null;
+  cover_letter: string | null;
+  qa_drafts: QADraft[];
+  error_message: string | null;
+  discovered_at: string;
+  updated_at: string;
+}
+
+export interface QAEntry {
+  id: string;
+  question: string;
+  answer: string;
+  tags: string;
+  usage_count: number;
+  updated_at: string;
+}
+
+export interface DiscoveredJob {
+  source: string;
+  external_id: string;
+  title: string;
+  company: string;
+  location: string;
+  url: string;
+  description: string;
+}
+
+export interface RunRecord {
+  id: string;
+  trigger_type: "manual" | "cron" | "alarm";
+  status: "running" | "completed" | "failed";
+  jobs_discovered: number;
+  jobs_matched: number;
+  jobs_drafted: number;
+  summary: string | null;
+  error_message: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
