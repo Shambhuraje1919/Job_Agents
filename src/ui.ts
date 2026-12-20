@@ -100,6 +100,7 @@ export function renderDashboardHtml(): string {
     </div>
     <div class="row">
       <span id="agentStatus" class="badge">Idle</span>
+      <button class="ghost" id="autopilotBtn" onclick="toggleAutopilot()">Auto-Pilot: OFF</button>
       <button class="ghost" id="demoBtn" onclick="triggerDemo()">Run Demo Trace</button>
       <button class="primary" id="runBtn" onclick="triggerRun()">Run Live Crew</button>
     </div>
@@ -267,6 +268,23 @@ export function renderDashboardHtml(): string {
 
     let selectedRunId = null;
     let lastAgentState = {};
+    let autopilotOn = localStorage.getItem('job_army_autopilot') === '1';
+    let lastAutopilotKick = 0;
+
+    function updateAutopilotBtn() {
+      const btn = document.getElementById('autopilotBtn');
+      if (!btn) return;
+      btn.textContent = autopilotOn ? 'Auto-Pilot: ON (Continuous)' : 'Auto-Pilot: OFF';
+      btn.className = autopilotOn ? 'ok' : 'ghost';
+    }
+
+    function toggleAutopilot() {
+      autopilotOn = !autopilotOn;
+      localStorage.setItem('job_army_autopilot', autopilotOn ? '1' : '0');
+      updateAutopilotBtn();
+      toast(autopilotOn ? 'Auto-Pilot ON — Crew will run continuously while this tab is open!' : 'Auto-Pilot OFF.');
+      if (autopilotOn && !lastAgentState.running) triggerRun();
+    }
 
     function toast(msg) {
       const el = document.getElementById('toast');
@@ -695,9 +713,14 @@ export function renderDashboardHtml(): string {
       const activeTab = document.querySelector('nav button.tab.active')?.dataset.tab;
       if (activeTab === 'crew') await loadCrew();
       if (activeTab === 'traces' && lastAgentState.running) await loadTraces();
+      if (autopilotOn && !lastAgentState.running && Date.now() - lastAutopilotKick > 15000) {
+        lastAutopilotKick = Date.now();
+        triggerRun();
+      }
       setTimeout(pollLoop, lastAgentState.running ? 2000 : 4000);
     }
 
+    updateAutopilotBtn();
     refreshAll();
     setTimeout(pollLoop, 2500);
   </script>
