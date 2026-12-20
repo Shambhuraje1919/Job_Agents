@@ -191,6 +191,122 @@ async function fetchAshby(org: string): Promise<DiscoveredJob[]> {
   }));
 }
 
+async function fetchRemoteOK(): Promise<DiscoveredJob[]> {
+  type RemoteOKItem = {
+    id?: string | number;
+    position?: string;
+    company?: string;
+    location?: string;
+    url?: string;
+    description?: string;
+    tags?: string[];
+  };
+  const data = await fetchJsonStrict<RemoteOKItem[]>("https://remoteok.com/api");
+  const jobs = Array.isArray(data) ? data.slice(1) : [];
+  return jobs
+    .filter((j) => j.id && j.position && j.url)
+    .slice(0, 30)
+    .map((j) => ({
+      source: "remoteok",
+      external_id: String(j.id),
+      title: String(j.position),
+      company: String(j.company || "Unknown"),
+      location: String(j.location || "Remote"),
+      url: String(j.url),
+      description: stripHtml(`${(j.tags ?? []).join(" ")} ${j.description ?? ""}`),
+    }));
+}
+
+async function fetchHimalayas(): Promise<DiscoveredJob[]> {
+  type Resp = {
+    jobs?: Array<{
+      guid?: string;
+      title?: string;
+      companyName?: string;
+      locationRestrictions?: string[];
+      applicationLink?: string;
+      description?: string;
+    }>;
+  };
+  const data = await fetchJsonStrict<Resp>("https://himalayas.app/jobs/api?limit=25");
+  return (data?.jobs ?? [])
+    .filter((j) => j.guid && j.title && j.applicationLink)
+    .map((j) => ({
+      source: "himalayas",
+      external_id: String(j.guid),
+      title: String(j.title),
+      company: String(j.companyName || "Unknown"),
+      location:
+        j.locationRestrictions && j.locationRestrictions.length
+          ? j.locationRestrictions.join(", ")
+          : "Remote",
+      url: String(j.applicationLink),
+      description: stripHtml(j.description ?? ""),
+    }));
+}
+
+async function fetchJobicy(): Promise<DiscoveredJob[]> {
+  type Resp = {
+    jobs?: Array<{
+      id?: number | string;
+      jobTitle?: string;
+      companyName?: string;
+      jobGeo?: string;
+      url?: string;
+      jobDescription?: string;
+    }>;
+  };
+  const data = await fetchJsonStrict<Resp>("https://jobicy.com/api/v2/remote-jobs?count=25");
+  return (data?.jobs ?? [])
+    .filter((j) => j.id && j.jobTitle && j.url)
+    .map((j) => ({
+      source: "jobicy",
+      external_id: String(j.id),
+      title: String(j.jobTitle),
+      company: String(j.companyName || "Unknown"),
+      location: String(j.jobGeo || "Remote"),
+      url: String(j.url),
+      description: stripHtml(j.jobDescription ?? ""),
+    }));
+}
+
+function extractXmlTag(block: string, tag: string): string {
+  const re = new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>`, "i");
+  const m = block.match(re);
+  return m ? m[1].trim() : "";
+}
+
+async function fetchRss(feedUrl: string): Promise<DiscoveredJob[]> {
+  const res = await fetch(feedUrl, {
+    headers: { "User-Agent": "job-agent-army/0.3 (+cloudflare-worker)" },
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status} from ${feedUrl}`);
+  const xml = await res.text();
+  const items = xml.match(/<item[\s\S]*?<\/item>/gi) ?? [];
+  const host = new URL(feedUrl).hostname.replace(/^www\./, "");
+  return items
+    .slice(0, 25)
+    .map((item) => {
+      const titleRaw = extractXmlTag(item, "title");
+      const link = extractXmlTag(item, "link");
+      const guid = extractXmlTag(item, "guid") || link;
+      const desc = extractXmlTag(item, "description");
+      const [companyPart, rolePart] = titleRaw.includes(":")
+        ? titleRaw.split(":").map((s) => s.trim())
+        : ["", titleRaw];
+      return {
+        source: `rss:${host}`,
+        external_id: guid.slice(0, 120),
+        title: rolePart || titleRaw,
+        company: companyPart || host,
+        location: "Remote",
+        url: link,
+        description: stripHtml(desc),
+      };
+    })
+    .filter((j) => j.url && j.title);
+}
+
 /**
  * Runs a dedicated Scout Agent per configured job board in parallel,
  * returning per-board telemetry (latency, fetched, matched, errors) so
@@ -204,6 +320,19 @@ export async function discoverJobsByBoard(profile: Profile): Promise<BoardAgentR
   }
   if (profile.sources.arbeitnow) {
     tasks.push(runBoardAgent("Scout: Arbeitnow", "arbeitnow", profile, fetchArbeitnow));
+  }
+  if (profile.sources.remoteok) {
+    tasks.push(runBoardAgent("Scout: RemoteOK", "remoteok", profile, fetchRemoteOK));
+  }
+  if (profile.sources.himalayas) {
+    tasks.push(runBoardAgent("Scout: Himalayas", "himalayas", profile, fetchHimalayas));
+  }
+  if (profile.sources.jobicy) {
+    tasks.push(runBoardAgent("Scout: Jobicy", "jobicy", profile, fetchJobicy));
+  }
+  for (const feedUrl of profile.sources.rss ?? []) {
+    const label = `rss:${(() => { try { return new URL(feedUrl).hostname; } catch { return "feed"; } })()}`;
+    tasks.push(runBoardAgent("Scout: RSS", label, profile, () => fetchRss(feedUrl)));
   }
   for (const b of profile.sources.greenhouse ?? []) {
     tasks.push(

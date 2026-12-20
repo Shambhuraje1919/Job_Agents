@@ -36,6 +36,10 @@ flowchart LR
 |---|---|---|---|
 | **Scout: Remotive** | Tool | Remotive API | Scans remote software engineering roles |
 | **Scout: Arbeitnow** | Tool | Arbeitnow API | Scans European & global remote postings |
+| **Scout: RemoteOK** | Tool | RemoteOK API | Scans remote tech & AI roles |
+| **Scout: Himalayas** | Tool | Himalayas API | Scans remote-friendly startup roles |
+| **Scout: Jobicy** | Tool | Jobicy API | Scans remote engineering & ML postings |
+| **Scout: RSS** | Tool | RSS / XML Feeds | Polls custom RSS feeds (e.g. WeWorkRemotely) |
 | **Scout: Greenhouse** | Tool | Greenhouse Public ATS | Polls configured company boards |
 | **Scout: Lever** | Tool | Lever Public ATS | Polls configured company postings |
 | **Scout: Ashby** | Tool | Ashby Public ATS | Polls configured org job boards |

@@ -18,9 +18,13 @@ export type JobStatus =
 export interface SourcesConfig {
   remotive: boolean;
   arbeitnow: boolean;
-  greenhouse: string[]; // board tokens, e.g. ["vercel", "stripe"]
-  lever: string[]; // company slugs, e.g. ["figma"]
-  ashby: string[]; // org slugs, e.g. ["linear"]
+  remoteok?: boolean;
+  himalayas?: boolean;
+  jobicy?: boolean;
+  rss?: string[]; // custom RSS feed URLs (e.g. WeWorkRemotely)
+  greenhouse: string[]; // board tokens, e.g. ["anthropic", "vercel"]
+  lever: string[]; // company slugs, e.g. ["palantir"]
+  ashby: string[]; // org slugs, e.g. ["langchain", "cohere", "perplexity"]
 }
 
 export interface Profile {
@@ -101,6 +105,10 @@ export type AgentRole =
   | "Scout"
   | "Scout: Remotive"
   | "Scout: Arbeitnow"
+  | "Scout: RemoteOK"
+  | "Scout: Himalayas"
+  | "Scout: Jobicy"
+  | "Scout: RSS"
   | "Scout: Greenhouse"
   | "Scout: Lever"
   | "Scout: Ashby"

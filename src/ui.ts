@@ -210,11 +210,16 @@ export function renderDashboardHtml(): string {
           <div>
             <label><input type="checkbox" id="sRemotive" style="width:auto;margin-right:6px;" />Remotive (Free API)</label>
             <label><input type="checkbox" id="sArbeitnow" style="width:auto;margin-right:6px;" />Arbeitnow (Free API)</label>
+            <label><input type="checkbox" id="sRemoteOK" style="width:auto;margin-right:6px;" />RemoteOK (Free API)</label>
+            <label><input type="checkbox" id="sHimalayas" style="width:auto;margin-right:6px;" />Himalayas (Free API)</label>
+            <label><input type="checkbox" id="sJobicy" style="width:auto;margin-right:6px;" />Jobicy (Free API)</label>
           </div>
-          <div><label>Greenhouse Boards (comma-separated slugs)</label><input id="sGreenhouse" placeholder="e.g. vercel, stripe" /></div>
-          <div><label>Lever Companies (comma-separated slugs)</label><input id="sLever" placeholder="e.g. figma" /></div>
-          <div><label>Ashby Orgs (comma-separated slugs)</label><input id="sAshby" placeholder="e.g. linear" /></div>
+          <div><label>Greenhouse Boards (comma-separated slugs)</label><input id="sGreenhouse" placeholder="e.g. anthropic, databricks, vercel" /></div>
+          <div><label>Lever Companies (comma-separated slugs)</label><input id="sLever" placeholder="e.g. palantir" /></div>
+          <div><label>Ashby Orgs (comma-separated slugs)</label><input id="sAshby" placeholder="e.g. langchain, cohere, perplexity" /></div>
         </div>
+        <label>Custom RSS Feed URLs (comma-separated)</label>
+        <input id="sRss" placeholder="e.g. https://weworkremotely.com/categories/remote-programming-jobs.rss" />
         <div style="margin-top:14px;">
           <button class="primary" onclick="saveProfile()">Save Profile</button>
         </div>
@@ -226,8 +231,12 @@ export function renderDashboardHtml(): string {
 
   <script>
     const CREW = [
-      { role: 'Scout: Remotive', step: 'scan_remotive', type: 'TOOL', model: 'Remotive API', goal: 'Dedicated Scout agent monitoring Remotive remote software-dev roles.' },
-      { role: 'Scout: Arbeitnow', step: 'scan_arbeitnow', type: 'TOOL', model: 'Arbeitnow API', goal: 'Dedicated Scout agent scanning Arbeitnow European & remote postings.' },
+      { role: 'Scout: Remotive', step: 'scan_remotive', type: 'TOOL', model: 'Remotive API', goal: 'Dedicated Scout monitoring Remotive remote software-dev roles.' },
+      { role: 'Scout: Arbeitnow', step: 'scan_arbeitnow', type: 'TOOL', model: 'Arbeitnow API', goal: 'Dedicated Scout scanning Arbeitnow global & EU postings.' },
+      { role: 'Scout: RemoteOK', step: 'scan_remoteok', type: 'TOOL', model: 'RemoteOK API', goal: 'Dedicated Scout scanning RemoteOK tech & AI roles.' },
+      { role: 'Scout: Himalayas', step: 'scan_himalayas', type: 'TOOL', model: 'Himalayas API', goal: 'Dedicated Scout scanning Himalayas remote-friendly roles.' },
+      { role: 'Scout: Jobicy', step: 'scan_jobicy', type: 'TOOL', model: 'Jobicy API', goal: 'Dedicated Scout scanning Jobicy remote tech postings.' },
+      { role: 'Scout: RSS', step: 'scan_rss', type: 'TOOL', model: 'RSS / XML Feeds', goal: 'Dedicated Scout polling custom RSS feeds (e.g. WeWorkRemotely).' },
       { role: 'Scout: Greenhouse', step: 'scan_greenhouse', type: 'TOOL', model: 'Greenhouse API', goal: 'Dedicated ATS Scout polling configured Greenhouse company boards.' },
       { role: 'Scout: Lever', step: 'scan_lever', type: 'TOOL', model: 'Lever API', goal: 'Dedicated ATS Scout polling configured Lever company postings.' },
       { role: 'Scout: Ashby', step: 'scan_ashby', type: 'TOOL', model: 'Ashby API', goal: 'Dedicated ATS Scout polling configured Ashby org job boards.' },
@@ -557,6 +566,10 @@ export function renderDashboardHtml(): string {
       document.getElementById('pResume').value = p.resume_text || '';
       document.getElementById('sRemotive').checked = !!p.sources?.remotive;
       document.getElementById('sArbeitnow').checked = !!p.sources?.arbeitnow;
+      document.getElementById('sRemoteOK').checked = !!p.sources?.remoteok;
+      document.getElementById('sHimalayas').checked = !!p.sources?.himalayas;
+      document.getElementById('sJobicy').checked = !!p.sources?.jobicy;
+      document.getElementById('sRss').value = (p.sources?.rss || []).join(', ');
       document.getElementById('sGreenhouse').value = (p.sources?.greenhouse || []).join(', ');
       document.getElementById('sLever').value = (p.sources?.lever || []).join(', ');
       document.getElementById('sAshby').value = (p.sources?.ashby || []).join(', ');
@@ -581,6 +594,10 @@ export function renderDashboardHtml(): string {
           sources: {
             remotive: document.getElementById('sRemotive').checked,
             arbeitnow: document.getElementById('sArbeitnow').checked,
+            remoteok: document.getElementById('sRemoteOK').checked,
+            himalayas: document.getElementById('sHimalayas').checked,
+            jobicy: document.getElementById('sJobicy').checked,
+            rss: splitCsv(document.getElementById('sRss').value),
             greenhouse: splitCsv(document.getElementById('sGreenhouse').value),
             lever: splitCsv(document.getElementById('sLever').value),
             ashby: splitCsv(document.getElementById('sAshby').value),
