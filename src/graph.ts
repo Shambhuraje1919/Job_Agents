@@ -5,6 +5,7 @@ import {
   finishSpan,
   getProfile,
   insertNewJobs,
+  listJobs,
   listQABank,
   saveJobAnalysis,
 } from "./db";
@@ -86,7 +87,7 @@ function createModel(env: Env): ChatGoogleGenerativeAI {
   }
   return new ChatGoogleGenerativeAI({
     apiKey: env.GEMINI_API_KEY,
-    model: env.GEMINI_MODEL || "gemini-2.0-flash",
+    model: env.GEMINI_MODEL || "gemini-3.8-flash",
     temperature: 0.3,
   });
 }
@@ -136,7 +137,7 @@ async function traced<T>(
 }
 
 export function buildJobArmyGraph(env: Env, onStep?: StepCallback) {
-  const modelName = env.GEMINI_MODEL || "gemini-2.0-flash";
+  const modelName = env.GEMINI_MODEL || "gemini-3.8-flash";
   const model = createModel(env);
 
   // Crew Role 1: Parallel per-board Scout Agents — each job board emits its own observable span
@@ -179,7 +180,15 @@ export function buildJobArmyGraph(env: Env, onStep?: StepCallback) {
           .flatMap((r) => r.jobs)
           .slice(0, Math.max(state.maxJobs * 3, 15));
         const newlyInserted = await insertNewJobs(env.DB, discovered);
-        const queue = newlyInserted.slice(0, state.maxJobs);
+        // Retry-safe: also pull any previously discovered jobs still in status='new'
+        const queue = [...newlyInserted.slice(0, state.maxJobs)];
+        if (queue.length < state.maxJobs) {
+          const pending = await listJobs(env.DB, "new", state.maxJobs * 2);
+          for (const p of pending) {
+            if (queue.length >= state.maxJobs) break;
+            if (!queue.some((q) => q.id === p.id)) queue.push(p);
+          }
+        }
         const okBoards = boardResults.filter((r) => r.status === "ok").length;
         return {
           result: {
@@ -191,7 +200,7 @@ export function buildJobArmyGraph(env: Env, onStep?: StepCallback) {
             matchedCount: 0,
             draftedCount: 0,
           },
-          outputSummary: `Dispatched ${boardResults.length} board agent(s) (${okBoards} ok). Inserted ${newlyInserted.length} new job(s), queued ${queue.length}.`,
+          outputSummary: `Dispatched ${boardResults.length} board agent(s) (${okBoards} ok). Inserted ${newlyInserted.length} new job(s), queued ${queue.length} (incl. pending).`,
         };
       }
     );

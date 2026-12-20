@@ -29,7 +29,7 @@
     "crons": ["0 */6 * * *"]
   },
   "vars": {
-    "GEMINI_MODEL": "gemini-2.0-flash",
+    "GEMINI_MODEL": "gemini-3.8-flash",
     "MIN_FIT_SCORE": "65"
   }
 }
