@@ -48,6 +48,11 @@ export function renderDashboardHtml(): string {
     .flow { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 18px; }
     .node { min-width: 140px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); flex: 1; }
     .node.active { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn), 0 0 20px rgba(251,191,36,0.18); }
+    .node.done { border-color: var(--ok); background: rgba(52,211,153,0.08); }
+    .handoff-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; border-left: 3px solid var(--ok); background: var(--panel-2); border-radius: 0 8px 8px 0; padding: 8px 12px; margin-bottom: 7px; font-size: 12.5px; }
+    .handoff-row.running { border-left-color: var(--warn); }
+    .handoff-row.skipped { border-left-color: var(--muted); }
+    .handoff-row.error { border-left-color: var(--bad); }
     .node .title { font-weight: 600; font-size: 13px; }
     .arrow { color: var(--muted); font-weight: 700; user-select: none; }
 
@@ -121,6 +126,16 @@ export function renderDashboardHtml(): string {
     <!-- CREW MONITOR (CrewAI-style) -->
     <section id="tab-crew">
       <div class="flow" id="pipelineFlow"></div>
+      <div class="card">
+        <div class="row" style="margin-bottom:10px;">
+          <div>
+            <strong>Live Agent Handoff Feed</strong>
+            <div class="sub">Auto-updates every 2s while running &middot; shows which agent finished &amp; forwarded work next</div>
+          </div>
+          <span class="badge ok" id="liveBadge">LIVE</span>
+        </div>
+        <div id="handoffFeed"></div>
+      </div>
       <div class="crew-grid" id="crewGrid"></div>
       <div class="card">
         <div class="row" style="margin-bottom:10px;">
@@ -312,16 +327,58 @@ export function renderDashboardHtml(): string {
       } catch {}
     }
 
+    function nextAgentFor(s) {
+      if (s.status === 'running') return 'In progress...';
+      if (s.status === 'error') return 'Halted (error)';
+      if (s.span_name === 'score_fit' && s.status === 'skipped') return 'Skipped (< 65%)';
+      if (s.agent_name.startsWith('Scout:')) return 'Scout Dispatcher';
+      if (s.span_name === 'dispatch_board_scouts') return 'Matcher';
+      if (s.span_name === 'score_fit') return 'Writer';
+      if (s.span_name === 'write_cover_letter') return 'Q&A Strategist';
+      if (s.span_name === 'draft_application_qa') return 'Orchestrator';
+      if (s.span_name === 'auto_approve_for_apply') return 'Applier (Ready!)';
+      if (s.span_name === 'queue_for_review') return 'Review Queue';
+      if (s.span_name === 'playwright_apply') return 'User Submit';
+      if (s.span_name === 'mark_applied') return 'Completed (Applied)';
+      return 'Done';
+    }
+
     async function loadCrew() {
-      const { spans } = await api('/api/spans?limit=40');
+      const { spans } = await api('/api/spans?limit=60');
       const active = lastAgentState.activeAgent;
 
-      document.getElementById('pipelineFlow').innerHTML = CREW.map((c, idx) => \`
-        <div class="node \${active === c.role ? 'active' : ''}">
-          <div class="row"><span class="title">\${esc(c.role)}</span><span class="badge \${c.type.toLowerCase()}">\${esc(c.type)}</span></div>
+      document.getElementById('pipelineFlow').innerHTML = CREW.map((c, idx) => {
+        const done = spans.some(s => s.agent_name === c.role && s.status === 'ok');
+        const cls = active === c.role ? 'active' : (done ? 'done' : '');
+        const icon = active === c.role ? '&#9889;' : (done ? '&#10003;' : '');
+        return \`
+        <div class="node \${cls}">
+          <div class="row"><span class="title">\${icon} \${esc(c.role)}</span><span class="badge \${c.type.toLowerCase()}">\${esc(c.type)}</span></div>
           <div class="sub" style="margin-top:4px;">\${esc(c.step)}</div>
         </div>
-        \${idx < CREW.length - 1 ? '<span class="arrow">&#8594;</span>' : ''}\`).join('');
+        \${idx < CREW.length - 1 ? '<span class="arrow">&#8594;</span>' : ''}\`;
+      }).join('');
+
+      const hf = document.getElementById('handoffFeed');
+      if (!spans.length) {
+        hf.innerHTML = '<div class="sub">No handoffs yet. Click <strong>Run Live Crew</strong> or <strong>Run Demo Trace</strong> to watch live agent handoffs!</div>';
+      } else {
+        hf.innerHTML = spans.slice(0, 12).map(s => {
+          const icon = s.status === 'ok' ? '&#10003;' : (s.status === 'running' ? '&#9889;' : (s.status === 'skipped' ? '&#8594;' : '&#10007;'));
+          return \`
+            <div class="handoff-row \${esc(s.status)}">
+              <div>
+                <span>\${icon}</span> <strong>\${esc(s.agent_name)}</strong>
+                <span class="sub">(\${esc(s.span_name)})</span>
+                <span style="color:var(--accent);font-weight:700;"> &rarr; \${esc(nextAgentFor(s))}</span>
+              </div>
+              <div class="row">
+                <span class="badge \${esc(s.status)}">\${esc(s.status)}</span>
+                <span class="sub">\${s.latency_ms}ms</span>
+              </div>
+            </div>\`;
+        }).join('');
+      }
 
       document.getElementById('crewGrid').innerHTML = CREW.map(c => {
         const agentSpans = spans.filter(s => s.agent_name === c.role);
@@ -627,14 +684,22 @@ export function renderDashboardHtml(): string {
 
     async function refreshAll() {
       await loadStatsAndStatus();
-      await loadCrew();
       const activeTab = document.querySelector('nav button.tab.active')?.dataset.tab;
+      if (activeTab === 'crew') await loadCrew();
       if (activeTab === 'traces') await loadTraces();
       if (activeTab === 'jobs') await loadJobs();
     }
 
+    async function pollLoop() {
+      await loadStatsAndStatus();
+      const activeTab = document.querySelector('nav button.tab.active')?.dataset.tab;
+      if (activeTab === 'crew') await loadCrew();
+      if (activeTab === 'traces' && lastAgentState.running) await loadTraces();
+      setTimeout(pollLoop, lastAgentState.running ? 2000 : 4000);
+    }
+
     refreshAll();
-    setInterval(loadStatsAndStatus, 4000);
+    setTimeout(pollLoop, 2500);
   </script>
 </body>
 </html>`;

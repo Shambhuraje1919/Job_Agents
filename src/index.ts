@@ -176,6 +176,37 @@ export default {
       return Response.json({ spans });
     }
 
+    // Record an external agent span (e.g. local Playwright Applier reporting live progress)
+    if (pathname === "/api/spans/log" && request.method === "POST") {
+      if (!isAuthorized(request, env)) {
+        return Response.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      const body = (await request.json()) as {
+        run_id?: string;
+        job_id?: string | null;
+        agent_name?: string;
+        span_name?: string;
+        status?: "ok" | "skipped" | "error";
+        latency_ms?: number;
+        input_summary?: string;
+        output_summary?: string;
+      };
+      const spanId = await createSpan(env.DB, {
+        run_id: body.run_id || "applier",
+        job_id: body.job_id ?? null,
+        agent_name: (body.agent_name as "Applier") || "Applier",
+        span_name: body.span_name || "playwright_apply",
+        span_type: "tool",
+        input_summary: body.input_summary ?? "",
+      });
+      await finishSpan(env.DB, spanId, {
+        status: body.status || "ok",
+        latency_ms: body.latency_ms ?? 0,
+        output_summary: body.output_summary ?? "",
+      });
+      return Response.json({ ok: true, spanId });
+    }
+
     // Seed a realistic CrewAI + Langfuse demo trace for instant UI preview (no API key needed)
     if (pathname === "/api/demo-trace" && request.method === "POST") {
       if (!isAuthorized(request, env)) {

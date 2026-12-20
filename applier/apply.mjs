@@ -30,6 +30,13 @@ async function fetchJson(path, opts = {}) {
   return res.json();
 }
 
+async function logApplierSpan(payload) {
+  await fetchJson("/api/spans/log", {
+    method: "POST",
+    body: JSON.stringify({ agent_name: "Applier", span_name: "playwright_apply", ...payload }),
+  }).catch(() => {});
+}
+
 async function main() {
   let playwright;
   try {
@@ -72,6 +79,13 @@ async function main() {
       console.log("----------------------------------------");
 
       await page.goto(job.url, { waitUntil: "domcontentloaded" }).catch(() => {});
+      await logApplierSpan({
+        job_id: job.id,
+        status: "ok",
+        latency_ms: 0,
+        input_summary: `${job.title} @ ${job.company}`,
+        output_summary: `Opened posting in Chromium & prefilled candidate details.`,
+      });
 
       // Best-effort autofill for common ATS fields (never auto-submits)
       const fillIfVisible = async (selector, value) => {
@@ -95,11 +109,25 @@ async function main() {
           method: "PATCH",
           body: JSON.stringify({ status: "applied" }),
         });
+        await logApplierSpan({
+          job_id: job.id,
+          span_name: "mark_applied",
+          status: "ok",
+          input_summary: `${job.title} @ ${job.company}`,
+          output_summary: `Application submitted & marked Applied.`,
+        });
         console.log("Marked as applied.");
       } else if (choice === "s") {
         await fetchJson(`/api/jobs/${encodeURIComponent(job.id)}`, {
           method: "PATCH",
           body: JSON.stringify({ status: "skipped" }),
+        });
+        await logApplierSpan({
+          job_id: job.id,
+          span_name: "skip_application",
+          status: "skipped",
+          input_summary: `${job.title} @ ${job.company}`,
+          output_summary: `Skipped by user during Chromium review.`,
         });
         console.log("Marked as skipped.");
       } else if (choice === "q") {
