@@ -176,10 +176,17 @@ export function buildJobArmyGraph(env: Env, onStep?: StepCallback) {
           });
         }
 
-        const discovered = boardResults
-          .flatMap((r) => r.jobs)
-          .slice(0, Math.max(state.maxJobs * 3, 15));
-        const newlyInserted = await insertNewJobs(env.DB, discovered);
+        // Interleave across all boards (round-robin) and prefer unseen jobs so
+        // Remotive doesn't starve Greenhouse/Ashby/RemoteOK/Himalayas/Jobicy/RSS.
+        const maxPool = Math.max(state.maxJobs * 4, 25);
+        const interleaved: typeof boardResults[number]["jobs"] = [];
+        const maxLen = Math.max(0, ...boardResults.map((r) => r.jobs.length));
+        for (let i = 0; i < maxLen && interleaved.length < maxPool * 4; i++) {
+          for (const r of boardResults) {
+            if (i < r.jobs.length) interleaved.push(r.jobs[i]);
+          }
+        }
+        const newlyInserted = await insertNewJobs(env.DB, interleaved.slice(0, 120));
         // Retry-safe: also pull any previously discovered jobs still in status='new'
         const queue = [...newlyInserted.slice(0, state.maxJobs)];
         if (queue.length < state.maxJobs) {
