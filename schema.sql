@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS qa_bank (
 
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,
-  trigger_type TEXT NOT NULL, -- manual | cron | alarm
+  trigger_type TEXT NOT NULL, -- manual | cron | alarm | demo
   status TEXT NOT NULL DEFAULT 'running', -- running | completed | failed
   jobs_discovered INTEGER NOT NULL DEFAULT 0,
   jobs_matched INTEGER NOT NULL DEFAULT 0,
@@ -62,3 +62,24 @@ CREATE TABLE IF NOT EXISTS runs (
   started_at TEXT NOT NULL DEFAULT (datetime('now')),
   finished_at TEXT
 );
+
+-- Langfuse-style observability: per-agent / per-LLM spans linked to a run trace
+CREATE TABLE IF NOT EXISTS spans (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  job_id TEXT,
+  agent_name TEXT NOT NULL,   -- Scout | Matcher | Writer | Q&A Strategist | Applier | Orchestrator
+  span_name TEXT NOT NULL,    -- e.g. discover_jobs, score_fit, write_cover_letter
+  span_type TEXT NOT NULL,    -- tool | llm | decision | db
+  model TEXT,
+  status TEXT NOT NULL DEFAULT 'running', -- running | ok | error | skipped
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  input_summary TEXT,
+  output_summary TEXT,
+  error_message TEXT,
+  started_at TEXT NOT NULL DEFAULT (datetime('now')),
+  finished_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_spans_run_id ON spans(run_id);
+CREATE INDEX IF NOT EXISTS idx_spans_started_at ON spans(started_at DESC);

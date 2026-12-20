@@ -1,11 +1,19 @@
 import { JobArmyAgent } from "./agent";
 import {
+  createRun,
+  createSpan,
   deleteQAEntry,
+  finishRun,
+  finishSpan,
+  getDashboardStats,
   getJob,
   getProfile,
+  insertNewJobs,
   listJobs,
   listQABank,
   listRuns,
+  listSpans,
+  saveJobAnalysis,
   updateJobReview,
   updateProfile,
   upsertQAEntry,
@@ -142,8 +150,150 @@ export default {
 
     // Runs history
     if (pathname === "/api/runs" && request.method === "GET") {
-      const runs = await listRuns(env.DB);
+      const runs = await listRuns(env.DB, 25);
       return Response.json({ runs });
+    }
+
+    // Dashboard KPI stats
+    if (pathname === "/api/stats" && request.method === "GET") {
+      const stats = await getDashboardStats(env.DB);
+      return Response.json({ stats });
+    }
+
+    // Langfuse-style spans (optionally filtered by runId)
+    if (pathname === "/api/spans" && request.method === "GET") {
+      const runId = url.searchParams.get("runId") || undefined;
+      const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") || 100)));
+      const spans = await listSpans(env.DB, { runId, limit });
+      return Response.json({ spans });
+    }
+
+    // Seed a realistic CrewAI + Langfuse demo trace for instant UI preview (no API key needed)
+    if (pathname === "/api/demo-trace" && request.method === "POST") {
+      if (!isAuthorized(request, env)) {
+        return Response.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      const runId = await createRun(env.DB, "demo");
+      const extId = String(Date.now()).slice(-6);
+      const demoJobId = `demo:${extId}`;
+
+      const s1 = await createSpan(env.DB, {
+        run_id: runId,
+        agent_name: "Scout",
+        span_name: "discover_jobs",
+        span_type: "tool",
+        input_summary: "sources=[remotive, arbeitnow, greenhouse:vercel] · keywords=typescript, react, ai",
+      });
+      await finishSpan(env.DB, s1, {
+        status: "ok",
+        latency_ms: 412,
+        output_summary: "Fetched 18 jobs, deduplicated to 3 new postings, queued top 2.",
+      });
+
+      await insertNewJobs(env.DB, [
+        {
+          source: "demo",
+          external_id: extId,
+          title: "Full-Stack AI Engineer",
+          company: "Northstar Labs",
+          location: "Remote (Global)",
+          url: "https://example.com/jobs/full-stack-ai-engineer",
+          description:
+            "Build agentic web applications using TypeScript, Cloudflare Workers, LangGraph, and Gemini Flash.",
+        },
+      ]);
+
+      const s2 = await createSpan(env.DB, {
+        run_id: runId,
+        job_id: demoJobId,
+        agent_name: "Matcher",
+        span_name: "score_fit",
+        span_type: "llm",
+        model: env.GEMINI_MODEL || "gemini-2.0-flash",
+        input_summary: "Evaluating Full-Stack AI Engineer @ Northstar Labs against resume & target roles.",
+      });
+      await finishSpan(env.DB, s2, {
+        status: "ok",
+        latency_ms: 685,
+        output_summary: "Score: 91% (PASS) — Strong overlap on TypeScript, LangGraph orchestration, and edge deployment.",
+      });
+
+      const s3 = await createSpan(env.DB, {
+        run_id: runId,
+        job_id: demoJobId,
+        agent_name: "Writer",
+        span_name: "write_cover_letter",
+        span_type: "llm",
+        model: env.GEMINI_MODEL || "gemini-2.0-flash",
+        input_summary: "Drafting tailored cover letter (180-250 words) for Northstar Labs.",
+      });
+      await finishSpan(env.DB, s3, {
+        status: "ok",
+        latency_ms: 1120,
+        output_summary: "Generated 198 words highlighting serverless agent pipelines and rapid prototyping.",
+      });
+
+      const s4 = await createSpan(env.DB, {
+        run_id: runId,
+        job_id: demoJobId,
+        agent_name: "Q&A Strategist",
+        span_name: "draft_application_qa",
+        span_type: "llm",
+        model: env.GEMINI_MODEL || "gemini-2.0-flash",
+        input_summary: "Checking 3 standard application questions against Q&A Memory Bank.",
+      });
+      await finishSpan(env.DB, s4, {
+        status: "ok",
+        latency_ms: 740,
+        output_summary: "Prepared 3 Q&A drafts (1 reused from bank, 2 tailored by Gemini Flash).",
+      });
+
+      await saveJobAnalysis(env.DB, demoJobId, {
+        status: "review",
+        fit_score: 91,
+        fit_reason: "Strong overlap on TypeScript, LangGraph orchestration, and Cloudflare edge agents.",
+        missing_skills: "Kubernetes (nice-to-have)",
+        cover_letter:
+          "Hi Northstar Labs team,\n\nI saw your opening for a Full-Stack AI Engineer and immediately recognized the stack I build with every day: TypeScript, LangGraph multi-agent graphs, and Cloudflare Workers. Recently I built Job Agent Army — an autonomous discovery, scoring, and Q&A memory pipeline running entirely on edge SQLite (D1) and Gemini Flash.\n\nI love shipping small, fast, reliable agent workflows with human-in-the-loop guardrails and clear tracing so teams can trust what their agents do. I would be excited to bring that mindset to Northstar Labs.\n\nBest,\nCandidate",
+        qa_drafts: [
+          {
+            question: "Why do you want to work at this company?",
+            answer:
+              "Northstar Labs focuses on practical, reliable agent workflows on modern edge infrastructure, which directly matches what I enjoy building.",
+            source: "generated",
+          },
+          {
+            question: "What makes you a strong fit for this role?",
+            answer:
+              "I combine TypeScript full-stack engineering with hands-on LangGraph orchestration, Cloudflare Durable Objects, and LLM evaluation/tracing.",
+            source: "generated",
+          },
+        ],
+      });
+
+      const s5 = await createSpan(env.DB, {
+        run_id: runId,
+        job_id: demoJobId,
+        agent_name: "Orchestrator",
+        span_name: "queue_for_review",
+        span_type: "db",
+        input_summary: "Full-Stack AI Engineer @ Northstar Labs (91% fit)",
+      });
+      await finishSpan(env.DB, s5, {
+        status: "ok",
+        latency_ms: 48,
+        output_summary: "Queued in Review Queue awaiting human approval before Playwright apply.",
+      });
+
+      await finishRun(env.DB, runId, {
+        status: "completed",
+        jobs_discovered: 1,
+        jobs_matched: 1,
+        jobs_drafted: 1,
+        summary: "[DEMO] Discovered 1 sample role, matched 1 (91%), drafted cover letter & Q&A for review.",
+      });
+
+      return Response.json({ ok: true, runId, demoJobId });
     }
 
     return Response.json({ error: "Not found" }, { status: 404 });

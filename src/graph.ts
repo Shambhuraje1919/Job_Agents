@@ -1,13 +1,23 @@
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import {
+  createSpan,
+  finishSpan,
   getProfile,
   insertNewJobs,
   listQABank,
   saveJobAnalysis,
 } from "./db";
 import { discoverJobs } from "./sources";
-import type { Env, JobRecord, Profile, QADraft, QAEntry } from "./types";
+import type {
+  AgentRole,
+  Env,
+  JobRecord,
+  Profile,
+  QADraft,
+  QAEntry,
+  SpanType,
+} from "./types";
 
 const DEFAULT_QUESTIONS = [
   "Why do you want to work at this company?",
@@ -15,7 +25,10 @@ const DEFAULT_QUESTIONS = [
   "Describe a relevant project or technical challenge you solved.",
 ];
 
+export type StepCallback = (agent: AgentRole, step: string) => Promise<void> | void;
+
 const JobArmyState = Annotation.Root({
+  runId: Annotation<string>(),
   triggerType: Annotation<"manual" | "cron" | "alarm">(),
   maxJobs: Annotation<number>(),
   minFitScore: Annotation<number>(),
@@ -78,33 +91,106 @@ function createModel(env: Env): ChatGoogleGenerativeAI {
   });
 }
 
-export function buildJobArmyGraph(env: Env) {
+async function traced<T>(
+  env: Env,
+  opts: {
+    runId: string;
+    jobId?: string | null;
+    agentName: AgentRole;
+    spanName: string;
+    spanType: SpanType;
+    model?: string | null;
+    inputSummary?: string;
+    onStep?: StepCallback;
+  },
+  fn: () => Promise<{ result: T; outputSummary?: string; status?: "ok" | "skipped" }>
+): Promise<T> {
+  await opts.onStep?.(opts.agentName, opts.spanName);
+  const spanId = await createSpan(env.DB, {
+    run_id: opts.runId,
+    job_id: opts.jobId,
+    agent_name: opts.agentName,
+    span_name: opts.spanName,
+    span_type: opts.spanType,
+    model: opts.model ?? null,
+    input_summary: opts.inputSummary ?? "",
+  });
+  const started = Date.now();
+  try {
+    const { result, outputSummary, status } = await fn();
+    await finishSpan(env.DB, spanId, {
+      status: status ?? "ok",
+      latency_ms: Date.now() - started,
+      output_summary: outputSummary ?? "",
+    });
+    return result;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await finishSpan(env.DB, spanId, {
+      status: "error",
+      latency_ms: Date.now() - started,
+      error_message: message,
+    });
+    throw err;
+  }
+}
+
+export function buildJobArmyGraph(env: Env, onStep?: StepCallback) {
+  const modelName = env.GEMINI_MODEL || "gemini-2.0-flash";
   const model = createModel(env);
 
-  // Node 1: Scout Agent — discover new jobs from free APIs and deduplicate in D1
-  const scoutNode = async (state: GraphState) => {
-    const profile = await getProfile(env.DB);
-    const qaBank = await listQABank(env.DB);
-    const discovered = await discoverJobs(profile, Math.max(state.maxJobs * 3, 15));
-    const newlyInserted = await insertNewJobs(env.DB, discovered);
-    const queue = newlyInserted.slice(0, state.maxJobs);
-    return {
-      profile,
-      qaBank,
-      discoveredCount: newlyInserted.length,
-      queue,
-      currentIndex: 0,
-      matchedCount: 0,
-      draftedCount: 0,
-    };
-  };
+  // Crew Role 1: Scout Agent — discover new jobs from free APIs and deduplicate in D1
+  const scoutNode = async (state: GraphState) =>
+    traced(
+      env,
+      {
+        runId: state.runId,
+        agentName: "Scout",
+        spanName: "discover_jobs",
+        spanType: "tool",
+        inputSummary: `maxJobs=${state.maxJobs}, trigger=${state.triggerType}`,
+        onStep,
+      },
+      async () => {
+        const profile = await getProfile(env.DB);
+        const qaBank = await listQABank(env.DB);
+        const discovered = await discoverJobs(profile, Math.max(state.maxJobs * 3, 15));
+        const newlyInserted = await insertNewJobs(env.DB, discovered);
+        const queue = newlyInserted.slice(0, state.maxJobs);
+        return {
+          result: {
+            profile,
+            qaBank,
+            discoveredCount: newlyInserted.length,
+            queue,
+            currentIndex: 0,
+            matchedCount: 0,
+            draftedCount: 0,
+          },
+          outputSummary: `Fetched ${discovered.length} matches, inserted ${newlyInserted.length} new job(s), queued ${queue.length} for evaluation.`,
+        };
+      }
+    );
 
-  // Node 2: Matcher Agent — score fit using Gemini Flash
+  // Crew Role 2: Matcher Agent — score fit using Gemini Flash
   const matchNode = async (state: GraphState) => {
     const job = state.queue[state.currentIndex];
     if (!job) return {};
 
-    const prompt = `You are a technical recruiter evaluating candidate-job fit.
+    return traced(
+      env,
+      {
+        runId: state.runId,
+        jobId: job.id,
+        agentName: "Matcher",
+        spanName: "score_fit",
+        spanType: "llm",
+        model: modelName,
+        inputSummary: `${job.title} @ ${job.company} (${job.location})`,
+        onStep,
+      },
+      async () => {
+        const prompt = `You are a technical recruiter evaluating candidate-job fit.
 Return ONLY valid JSON with keys:
 - "score": integer 0 to 100
 - "reason": 1 concise sentence explaining the fit
@@ -119,43 +205,63 @@ Job: ${job.title} at ${job.company} (${job.location})
 Description:
 ${job.description.slice(0, 4000)}`;
 
-    const res = await model.invoke(prompt);
-    const parsed = parseJsonLoose<{
-      score?: number;
-      reason?: string;
-      missing_skills?: string;
-    }>(extractText(res.content), {
-      score: 50,
-      reason: "Could not parse fit evaluation; queued for manual check.",
-      missing_skills: "Unknown",
-    });
+        const res = await model.invoke(prompt);
+        const parsed = parseJsonLoose<{
+          score?: number;
+          reason?: string;
+          missing_skills?: string;
+        }>(extractText(res.content), {
+          score: 50,
+          reason: "Could not parse fit evaluation; queued for manual check.",
+          missing_skills: "Unknown",
+        });
 
-    const fitScore = Math.max(0, Math.min(100, Math.round(Number(parsed.score ?? 50))));
-    const fitReason = String(parsed.reason ?? "");
-    const missingSkills = String(parsed.missing_skills ?? "");
+        const fitScore = Math.max(0, Math.min(100, Math.round(Number(parsed.score ?? 50))));
+        const fitReason = String(parsed.reason ?? "");
+        const missingSkills = String(parsed.missing_skills ?? "");
+        const matched = fitScore >= state.minFitScore;
 
-    if (fitScore < state.minFitScore) {
-      await saveJobAnalysis(env.DB, job.id, {
-        status: "skipped",
-        fit_score: fitScore,
-        fit_reason: fitReason,
-        missing_skills: missingSkills,
-        qa_drafts: [],
-      });
-    }
+        if (!matched) {
+          await saveJobAnalysis(env.DB, job.id, {
+            status: "skipped",
+            fit_score: fitScore,
+            fit_reason: fitReason,
+            missing_skills: missingSkills,
+            qa_drafts: [],
+          });
+        }
 
-    return {
-      currentFitScore: fitScore,
-      currentFitReason: fitReason,
-      currentMissingSkills: missingSkills,
-      matchedCount: fitScore >= state.minFitScore ? state.matchedCount + 1 : state.matchedCount,
-    };
+        return {
+          status: matched ? "ok" : "skipped",
+          result: {
+            currentFitScore: fitScore,
+            currentFitReason: fitReason,
+            currentMissingSkills: missingSkills,
+            matchedCount: matched ? state.matchedCount + 1 : state.matchedCount,
+          },
+          outputSummary: `Score: ${fitScore}% (${matched ? "PASS" : "SKIP"}) — ${fitReason}`,
+        };
+      }
+    );
   };
 
-  // Node 3: Writer Agent — generate a tailored cover letter
+  // Crew Role 3: Writer Agent — generate a tailored cover letter
   const coverLetterNode = async (state: GraphState) => {
     const job = state.queue[state.currentIndex];
-    const prompt = `Write a concise, genuine, human-sounding cover letter (180-250 words, plain text, no placeholder brackets except if a detail is completely missing).
+    return traced(
+      env,
+      {
+        runId: state.runId,
+        jobId: job.id,
+        agentName: "Writer",
+        spanName: "write_cover_letter",
+        spanType: "llm",
+        model: modelName,
+        inputSummary: `Drafting cover letter for ${job.title} @ ${job.company}`,
+        onStep,
+      },
+      async () => {
+        const prompt = `Write a concise, genuine, human-sounding cover letter (180-250 words, plain text, no placeholder brackets except if a detail is completely missing).
 
 Candidate:
 Name: ${state.profile.full_name || "Candidate"}
@@ -171,36 +277,53 @@ ${job.description.slice(0, 3500)}
 
 Focus on concrete overlap with the role. Avoid clichés like "I am thrilled to apply".`;
 
-    const res = await model.invoke(prompt);
-    return {
-      currentCoverLetter: extractText(res.content).trim(),
-    };
+        const res = await model.invoke(prompt);
+        const letter = extractText(res.content).trim();
+        return {
+          result: { currentCoverLetter: letter },
+          outputSummary: `Generated ${letter.split(/\s+/).length} words: "${letter.slice(0, 140)}..."`,
+        };
+      }
+    );
   };
 
-  // Node 4: Q&A Agent — reuse Q&A bank answers, draft missing ones with Gemini Flash
+  // Crew Role 4: Q&A Strategist — reuse Q&A bank answers, draft missing ones with Gemini Flash
   const qaNode = async (state: GraphState) => {
     const job = state.queue[state.currentIndex];
-    const bankContext = state.qaBank
-      .slice(0, 20)
-      .map((q) => `Q: ${q.question}\nA: ${q.answer}`)
-      .join("\n\n");
+    return traced(
+      env,
+      {
+        runId: state.runId,
+        jobId: job.id,
+        agentName: "Q&A Strategist",
+        spanName: "draft_application_qa",
+        spanType: "llm",
+        model: modelName,
+        inputSummary: `Checking ${DEFAULT_QUESTIONS.length} questions against ${state.qaBank.length} bank entries`,
+        onStep,
+      },
+      async () => {
+        const bankContext = state.qaBank
+          .slice(0, 20)
+          .map((q) => `Q: ${q.question}\nA: ${q.answer}`)
+          .join("\n\n");
 
-    const drafts: QADraft[] = [];
-    const missingQuestions: string[] = [];
+        const drafts: QADraft[] = [];
+        const missingQuestions: string[] = [];
 
-    for (const q of DEFAULT_QUESTIONS) {
-      const exact = state.qaBank.find(
-        (entry) => entry.question.trim().toLowerCase() === q.trim().toLowerCase()
-      );
-      if (exact) {
-        drafts.push({ question: exact.question, answer: exact.answer, source: "bank" });
-      } else {
-        missingQuestions.push(q);
-      }
-    }
+        for (const q of DEFAULT_QUESTIONS) {
+          const exact = state.qaBank.find(
+            (entry) => entry.question.trim().toLowerCase() === q.trim().toLowerCase()
+          );
+          if (exact) {
+            drafts.push({ question: exact.question, answer: exact.answer, source: "bank" });
+          } else {
+            missingQuestions.push(q);
+          }
+        }
 
-    if (missingQuestions.length > 0) {
-      const prompt = `You are filling out job application questions for ${job.title} at ${job.company}.
+        if (missingQuestions.length > 0) {
+          const prompt = `You are filling out job application questions for ${job.title} at ${job.company}.
 Return ONLY valid JSON: { "answers": [ { "question": "...", "answer": "..." } ] }.
 Keep each answer 2-4 crisp sentences, tailored to the role and grounded in the candidate profile and Q&A memory bank.
 
@@ -216,42 +339,66 @@ ${job.description.slice(0, 3000)}
 Questions to answer:
 ${missingQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n")}`;
 
-      const res = await model.invoke(prompt);
-      const parsed = parseJsonLoose<{ answers?: Array<{ question: string; answer: string }> }>(
-        extractText(res.content),
-        { answers: [] }
-      );
+          const res = await model.invoke(prompt);
+          const parsed = parseJsonLoose<{ answers?: Array<{ question: string; answer: string }> }>(
+            extractText(res.content),
+            { answers: [] }
+          );
 
-      for (const q of missingQuestions) {
-        const found = parsed.answers?.find(
-          (a) => a.question?.toLowerCase().trim() === q.toLowerCase().trim()
-        );
-        drafts.push({
-          question: q,
-          answer: found?.answer?.trim() || "",
-          source: "generated",
-        });
+          for (const q of missingQuestions) {
+            const found = parsed.answers?.find(
+              (a) => a.question?.toLowerCase().trim() === q.toLowerCase().trim()
+            );
+            drafts.push({
+              question: q,
+              answer: found?.answer?.trim() || "",
+              source: "generated",
+            });
+          }
+        }
+
+        const reused = drafts.filter((d) => d.source === "bank").length;
+        const generated = drafts.filter((d) => d.source === "generated").length;
+        return {
+          result: { currentQADrafts: drafts },
+          outputSummary: `Prepared ${drafts.length} Q&A drafts (${reused} from bank, ${generated} generated).`,
+        };
       }
-    }
-
-    return { currentQADrafts: drafts };
+    );
   };
 
-  // Node 5: Persist draft for Human-in-the-Loop review and advance queue
+  // Persist draft for Human-in-the-Loop review and advance queue
   const queueForReviewNode = async (state: GraphState) => {
     const job = state.queue[state.currentIndex];
-    await saveJobAnalysis(env.DB, job.id, {
-      status: "review",
-      fit_score: state.currentFitScore,
-      fit_reason: state.currentFitReason,
-      missing_skills: state.currentMissingSkills,
-      cover_letter: state.currentCoverLetter,
-      qa_drafts: state.currentQADrafts,
-    });
-    return {
-      draftedCount: state.draftedCount + 1,
-      currentIndex: state.currentIndex + 1,
-    };
+    return traced(
+      env,
+      {
+        runId: state.runId,
+        jobId: job.id,
+        agentName: "Orchestrator",
+        spanName: "queue_for_review",
+        spanType: "db",
+        inputSummary: `${job.title} @ ${job.company} (${state.currentFitScore}%)`,
+        onStep,
+      },
+      async () => {
+        await saveJobAnalysis(env.DB, job.id, {
+          status: "review",
+          fit_score: state.currentFitScore,
+          fit_reason: state.currentFitReason,
+          missing_skills: state.currentMissingSkills,
+          cover_letter: state.currentCoverLetter,
+          qa_drafts: state.currentQADrafts,
+        });
+        return {
+          result: {
+            draftedCount: state.draftedCount + 1,
+            currentIndex: state.currentIndex + 1,
+          },
+          outputSummary: `Queued ${job.title} for human review & approval.`,
+        };
+      }
+    );
   };
 
   const advanceAfterSkipNode = async (state: GraphState) => ({
@@ -293,12 +440,15 @@ ${missingQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n")}`;
 
 export async function runJobArmyPipeline(
   env: Env,
+  runId: string,
   triggerType: "manual" | "cron" | "alarm",
-  maxJobs = 5
+  maxJobs = 5,
+  onStep?: StepCallback
 ) {
-  const graph = buildJobArmyGraph(env);
+  const graph = buildJobArmyGraph(env, onStep);
   const minFitScore = Number(env.MIN_FIT_SCORE || 65);
   return graph.invoke({
+    runId,
     triggerType,
     maxJobs,
     minFitScore,

@@ -1,9 +1,11 @@
 import { createRun, finishRun } from "./db";
 import { runJobArmyPipeline } from "./graph";
-import type { Env } from "./types";
+import type { AgentRole, Env } from "./types";
 
 interface AgentState {
   running: boolean;
+  activeAgent: AgentRole | null;
+  activeStep: string | null;
   lastRunId: string | null;
   lastSummary: string | null;
   lastError: string | null;
@@ -12,6 +14,8 @@ interface AgentState {
 
 const DEFAULT_STATE: AgentState = {
   running: false,
+  activeAgent: null,
+  activeStep: null,
   lastRunId: null,
   lastSummary: null,
   lastError: null,
@@ -20,7 +24,7 @@ const DEFAULT_STATE: AgentState = {
 
 /**
  * Cloudflare Durable Object Agent (SQLite-backed, free-tier compatible).
- * Serializes job-army runs, stores live status, and supports scheduled alarms.
+ * Serializes job-army runs, stores live Crew status, and supports scheduled alarms.
  */
 export class JobArmyAgent implements DurableObject {
   private ctx: DurableObjectState;
@@ -52,13 +56,24 @@ export class JobArmyAgent implements DurableObject {
     await this.setState({
       ...current,
       running: true,
+      activeAgent: "Orchestrator",
+      activeStep: "starting_pipeline",
       lastRunId: runId,
       lastError: null,
       lastRunAt: new Date().toISOString(),
     });
 
     try {
-      const result = await runJobArmyPipeline(this.env, triggerType, maxJobs);
+      const result = await runJobArmyPipeline(
+        this.env,
+        runId,
+        triggerType,
+        maxJobs,
+        async (agent, step) => {
+          const st = await this.getState();
+          await this.setState({ ...st, activeAgent: agent, activeStep: step });
+        }
+      );
       await finishRun(this.env.DB, runId, {
         status: "completed",
         jobs_discovered: result.discoveredCount,
@@ -68,6 +83,8 @@ export class JobArmyAgent implements DurableObject {
       });
       const next: AgentState = {
         running: false,
+        activeAgent: null,
+        activeStep: null,
         lastRunId: runId,
         lastSummary: result.summary,
         lastError: null,
@@ -86,6 +103,8 @@ export class JobArmyAgent implements DurableObject {
       });
       const next: AgentState = {
         running: false,
+        activeAgent: null,
+        activeStep: null,
         lastRunId: runId,
         lastSummary: current.lastSummary,
         lastError: message,

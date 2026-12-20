@@ -86,7 +86,7 @@ export interface DiscoveredJob {
 
 export interface RunRecord {
   id: string;
-  trigger_type: "manual" | "cron" | "alarm";
+  trigger_type: "manual" | "cron" | "alarm" | "demo";
   status: "running" | "completed" | "failed";
   jobs_discovered: number;
   jobs_matched: number;
@@ -95,4 +95,45 @@ export interface RunRecord {
   error_message: string | null;
   started_at: string;
   finished_at: string | null;
+}
+
+export type AgentRole =
+  | "Scout"
+  | "Matcher"
+  | "Writer"
+  | "Q&A Strategist"
+  | "Applier"
+  | "Orchestrator";
+
+export type SpanType = "tool" | "llm" | "decision" | "db";
+
+export type SpanStatus = "running" | "ok" | "error" | "skipped";
+
+export interface SpanRecord {
+  id: string;
+  run_id: string;
+  job_id: string | null;
+  agent_name: AgentRole;
+  span_name: string;
+  span_type: SpanType;
+  model: string | null;
+  status: SpanStatus;
+  latency_ms: number;
+  input_summary: string | null;
+  output_summary: string | null;
+  error_message: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface DashboardStats {
+  total_jobs: number;
+  review_count: number;
+  approved_count: number;
+  applied_count: number;
+  skipped_count: number;
+  qa_count: number;
+  run_count: number;
+  span_count: number;
+  avg_llm_latency_ms: number;
 }

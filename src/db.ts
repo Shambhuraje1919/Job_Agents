@@ -1,4 +1,6 @@
 import type {
+  AgentRole,
+  DashboardStats,
   DiscoveredJob,
   JobRecord,
   JobStatus,
@@ -7,6 +9,9 @@ import type {
   QAEntry,
   RunRecord,
   SourcesConfig,
+  SpanRecord,
+  SpanStatus,
+  SpanType,
 } from "./types";
 
 const DEFAULT_SOURCES: SourcesConfig = {
@@ -306,7 +311,7 @@ export async function deleteQAEntry(db: D1Database, id: string): Promise<void> {
 
 export async function createRun(
   db: D1Database,
-  triggerType: "manual" | "cron" | "alarm"
+  triggerType: "manual" | "cron" | "alarm" | "demo"
 ): Promise<string> {
   const id = crypto.randomUUID();
   await db
@@ -369,4 +374,134 @@ export async function listRuns(db: D1Database, limit = 15): Promise<RunRecord[]>
     started_at: String(r.started_at ?? ""),
     finished_at: r.finished_at ? String(r.finished_at) : null,
   }));
+}
+
+export async function createSpan(
+  db: D1Database,
+  input: {
+    run_id: string;
+    job_id?: string | null;
+    agent_name: AgentRole;
+    span_name: string;
+    span_type: SpanType;
+    model?: string | null;
+    input_summary?: string | null;
+  }
+): Promise<string> {
+  const id = crypto.randomUUID();
+  await db
+    .prepare(
+      `INSERT INTO spans (id, run_id, job_id, agent_name, span_name, span_type, model, status, input_summary)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?)`
+    )
+    .bind(
+      id,
+      input.run_id,
+      input.job_id ?? null,
+      input.agent_name,
+      input.span_name,
+      input.span_type,
+      input.model ?? null,
+      (input.input_summary ?? "").slice(0, 1200)
+    )
+    .run();
+  return id;
+}
+
+export async function finishSpan(
+  db: D1Database,
+  id: string,
+  data: {
+    status: SpanStatus;
+    latency_ms: number;
+    output_summary?: string | null;
+    error_message?: string | null;
+  }
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE spans SET
+        status = ?,
+        latency_ms = ?,
+        output_summary = ?,
+        error_message = ?,
+        finished_at = datetime('now')
+      WHERE id = ?`
+    )
+    .bind(
+      data.status,
+      Math.max(0, Math.round(data.latency_ms)),
+      (data.output_summary ?? "").slice(0, 1600),
+      data.error_message ? data.error_message.slice(0, 1000) : null,
+      id
+    )
+    .run();
+}
+
+export async function listSpans(
+  db: D1Database,
+  opts?: { runId?: string; limit?: number }
+): Promise<SpanRecord[]> {
+  const limit = opts?.limit ?? 120;
+  const stmt = opts?.runId
+    ? db
+        .prepare("SELECT * FROM spans WHERE run_id = ? ORDER BY started_at ASC, rowid ASC LIMIT ?")
+        .bind(opts.runId, limit)
+    : db
+        .prepare("SELECT * FROM spans ORDER BY started_at DESC, rowid DESC LIMIT ?")
+        .bind(limit);
+  const { results } = await stmt.all<Record<string, unknown>>();
+  return (results ?? []).map((r) => ({
+    id: String(r.id),
+    run_id: String(r.run_id),
+    job_id: r.job_id ? String(r.job_id) : null,
+    agent_name: (r.agent_name as AgentRole) ?? "Orchestrator",
+    span_name: String(r.span_name),
+    span_type: (r.span_type as SpanType) ?? "tool",
+    model: r.model ? String(r.model) : null,
+    status: (r.status as SpanStatus) ?? "ok",
+    latency_ms: Number(r.latency_ms ?? 0),
+    input_summary: r.input_summary ? String(r.input_summary) : null,
+    output_summary: r.output_summary ? String(r.output_summary) : null,
+    error_message: r.error_message ? String(r.error_message) : null,
+    started_at: String(r.started_at ?? ""),
+    finished_at: r.finished_at ? String(r.finished_at) : null,
+  }));
+}
+
+export async function getDashboardStats(db: D1Database): Promise<DashboardStats> {
+  const jobCounts = await db
+    .prepare(
+      `SELECT
+         COUNT(*) as total_jobs,
+         SUM(CASE WHEN status = 'review' THEN 1 ELSE 0 END) as review_count,
+         SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) as approved_count,
+         SUM(CASE WHEN status = 'applied' THEN 1 ELSE 0 END) as applied_count,
+         SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) as skipped_count
+       FROM jobs`
+    )
+    .first<Record<string, unknown>>();
+
+  const qaCount = await db.prepare("SELECT COUNT(*) as c FROM qa_bank").first<{ c: number }>();
+  const runCount = await db.prepare("SELECT COUNT(*) as c FROM runs").first<{ c: number }>();
+  const spanStats = await db
+    .prepare(
+      `SELECT
+         COUNT(*) as span_count,
+         AVG(CASE WHEN span_type = 'llm' AND status = 'ok' THEN latency_ms ELSE NULL END) as avg_llm
+       FROM spans`
+    )
+    .first<Record<string, unknown>>();
+
+  return {
+    total_jobs: Number(jobCounts?.total_jobs ?? 0),
+    review_count: Number(jobCounts?.review_count ?? 0),
+    approved_count: Number(jobCounts?.approved_count ?? 0),
+    applied_count: Number(jobCounts?.applied_count ?? 0),
+    skipped_count: Number(jobCounts?.skipped_count ?? 0),
+    qa_count: Number(qaCount?.c ?? 0),
+    run_count: Number(runCount?.c ?? 0),
+    span_count: Number(spanStats?.span_count ?? 0),
+    avg_llm_latency_ms: Math.round(Number(spanStats?.avg_llm ?? 0)),
+  };
 }
