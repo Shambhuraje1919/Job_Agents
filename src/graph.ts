@@ -400,23 +400,27 @@ ${missingQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n")}`;
     );
   };
 
-  // Persist draft for Human-in-the-Loop review and advance queue
+  // Persist draft for Human-in-the-Loop review (or auto-approve above AUTO_APPROVE_SCORE)
+  const autoApproveScore = Number(env.AUTO_APPROVE_SCORE || 0);
   const queueForReviewNode = async (state: GraphState) => {
     const job = state.queue[state.currentIndex];
+    const shouldAutoApprove =
+      autoApproveScore > 0 && state.currentFitScore >= autoApproveScore;
+    const nextStatus = shouldAutoApprove ? "approved" : "review";
     return traced(
       env,
       {
         runId: state.runId,
         jobId: job.id,
         agentName: "Orchestrator",
-        spanName: "queue_for_review",
+        spanName: shouldAutoApprove ? "auto_approve_for_apply" : "queue_for_review",
         spanType: "db",
         inputSummary: `${job.title} @ ${job.company} (${state.currentFitScore}%)`,
         onStep,
       },
       async () => {
         await saveJobAnalysis(env.DB, job.id, {
-          status: "review",
+          status: nextStatus,
           fit_score: state.currentFitScore,
           fit_reason: state.currentFitReason,
           missing_skills: state.currentMissingSkills,
@@ -428,7 +432,9 @@ ${missingQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n")}`;
             draftedCount: state.draftedCount + 1,
             currentIndex: state.currentIndex + 1,
           },
-          outputSummary: `Queued ${job.title} for human review & approval.`,
+          outputSummary: shouldAutoApprove
+            ? `Auto-approved ${job.title} (${state.currentFitScore}% >= ${autoApproveScore}%) — ready for Playwright apply.`
+            : `Queued ${job.title} for human review & approval.`,
         };
       }
     );

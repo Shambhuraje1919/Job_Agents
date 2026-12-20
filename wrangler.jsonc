@@ -30,6 +30,7 @@
   },
   "vars": {
     "GEMINI_MODEL": "gemini-3.5-flash-lite",
-    "MIN_FIT_SCORE": "65"
+    "MIN_FIT_SCORE": "65",
+    "AUTO_APPROVE_SCORE": "70"
   }
 }

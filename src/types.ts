@@ -4,6 +4,7 @@ export interface Env {
   GEMINI_API_KEY: string;
   GEMINI_MODEL: string;
   MIN_FIT_SCORE: string;
+  AUTO_APPROVE_SCORE?: string;
   API_TOKEN?: string;
 }
 

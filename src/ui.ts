@@ -164,7 +164,10 @@ export function renderDashboardHtml(): string {
           <option value="skipped">Skipped</option>
           <option value="">All Jobs</option>
         </select>
-        <button onclick="loadJobs()">Refresh</button>
+        <div class="row">
+          <button class="ok" id="approveAllBtn" onclick="approveAllVisible()">&#10003; Tick &amp; Approve All Visible</button>
+          <button onclick="loadJobs()">Refresh</button>
+        </div>
       </div>
       <div id="jobsList"></div>
     </section>
@@ -491,6 +494,21 @@ export function renderDashboardHtml(): string {
             </div>
           </div>\`;
       }).join('');
+    }
+
+    async function approveAllVisible() {
+      const status = document.getElementById('statusFilter').value;
+      const data = await api('/api/jobs?status=' + encodeURIComponent(status || 'review'));
+      const targets = (data.jobs || []).filter(j => j.status === 'review');
+      if (!targets.length) return toast('No jobs in Review Queue to approve.');
+      for (const job of targets) {
+        await api('/api/jobs/' + encodeURIComponent(job.id), {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'approved' })
+        });
+      }
+      toast('Approved ' + targets.length + ' job(s) — ready for npm run applier!');
+      await refreshAll();
     }
 
     async function updateJob(id, status, qaCount, qaQuestions) {
