@@ -45,7 +45,9 @@ export class JobArmyAgent implements DurableObject {
 
   async executeRun(triggerType: "manual" | "cron" | "alarm", maxJobs = 5): Promise<Response> {
     const current = await this.getState();
-    if (current.running) {
+    const lastTs = current.lastRunAt ? Date.parse(current.lastRunAt) : 0;
+    const isStale = current.running && Date.now() - lastTs > 120_000;
+    if (current.running && !isStale) {
       return Response.json(
         { ok: false, message: "Agent is already running a cycle.", state: current },
         { status: 409 }
@@ -125,6 +127,17 @@ export class JobArmyAgent implements DurableObject {
     if (url.pathname === "/status" && request.method === "GET") {
       const state = await this.getState();
       return Response.json({ ok: true, state });
+    }
+
+    if (url.pathname === "/reset" && request.method === "POST") {
+      const next: AgentState = {
+        ...(await this.getState()),
+        running: false,
+        activeAgent: null,
+        activeStep: null,
+      };
+      await this.setState(next);
+      return Response.json({ ok: true, state: next });
     }
 
     if (url.pathname === "/run" && request.method === "POST") {

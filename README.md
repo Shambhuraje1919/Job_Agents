@@ -3,7 +3,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-blue)
 ![LangGraph.js](https://img.shields.io/badge/LangGraph.js-Orchestration-purple)
 ![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers%20%2B%20D1%20%2B%20DO-orange)
-![Gemini Flash](https://img.shields.io/badge/Gemini-3.8%20Flash%20(Free%20Tier)-4285F4)
+![Gemini Flash](https://img.shields.io/badge/Gemini-3.5%20Flash--Lite%20(Free%20Tier)-4285F4)
 ![Cost](https://img.shields.io/badge/Cost-%240%20%2F%20Free%20Tier-brightgreen)
 
 A **100% free-tier**, serverless multi-agent system that automates job discovery across multiple job boards, scores candidate-job fit, generates tailored cover letters, maintains a reusable **Q&A Memory Bank**, and provides a built-in **Mission Control** dashboard with **CrewAI-style role monitoring** and **Langfuse-style trace/span observability** backed by Cloudflare D1.
@@ -39,9 +39,9 @@ flowchart LR
 | **Scout: Greenhouse** | Tool | Greenhouse Public ATS | Polls configured company boards |
 | **Scout: Lever** | Tool | Lever Public ATS | Polls configured company postings |
 | **Scout: Ashby** | Tool | Ashby Public ATS | Polls configured org job boards |
-| **Matcher** | LLM | Gemini 3.8 Flash | Scores candidate-job fit (0–100) and flags skill gaps |
-| **Writer** | LLM | Gemini 3.8 Flash | Drafts concise, tailored cover letters |
-| **Q&A Strategist** | LLM | Gemini 3.8 Flash | Reuses approved Q&A Bank entries & drafts missing answers |
+| **Matcher** | LLM | Gemini 3.5 Flash-Lite | Scores candidate-job fit (0–100) and flags skill gaps |
+| **Writer** | LLM | Gemini 3.5 Flash-Lite | Drafts concise, tailored cover letters |
+| **Q&A Strategist** | LLM | Gemini 3.5 Flash-Lite | Reuses approved Q&A Bank entries & drafts missing answers |
 | **Orchestrator** | State | Cloudflare DO (SQLite) | Serializes runs, persists drafts, logs trace spans |
 | **Applier** | Tool | Local Playwright | Opens approved postings & prefills fields with human confirm |
 
@@ -114,7 +114,7 @@ WORKER_URL=http://127.0.0.1:8787 node applier/apply.mjs
 
 ## Tech Stack
 - **Orchestration:** LangGraph.js (`@langchain/langgraph`), Zod
-- **LLM:** Gemini 3.8 Flash (`@langchain/google-genai`)
+- **LLM:** Gemini 3.5 Flash-Lite (`@langchain/google-genai`)
 - **Runtime & Storage:** Cloudflare Workers, Durable Objects (SQLite), Cloudflare D1, Cron Triggers
 - **Browser Automation:** Playwright (local opt-in)
 - **Observability:** Custom D1-backed Trace & Span Waterfall

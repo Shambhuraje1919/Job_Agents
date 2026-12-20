@@ -231,9 +231,9 @@ export function renderDashboardHtml(): string {
       { role: 'Scout: Greenhouse', step: 'scan_greenhouse', type: 'TOOL', model: 'Greenhouse API', goal: 'Dedicated ATS Scout polling configured Greenhouse company boards.' },
       { role: 'Scout: Lever', step: 'scan_lever', type: 'TOOL', model: 'Lever API', goal: 'Dedicated ATS Scout polling configured Lever company postings.' },
       { role: 'Scout: Ashby', step: 'scan_ashby', type: 'TOOL', model: 'Ashby API', goal: 'Dedicated ATS Scout polling configured Ashby org job boards.' },
-      { role: 'Matcher', step: 'score_fit', type: 'LLM', model: 'gemini-3.8-flash', goal: 'Score candidate-job fit (0-100) and flag skill gaps.' },
-      { role: 'Writer', step: 'write_cover_letter', type: 'LLM', model: 'gemini-3.8-flash', goal: 'Draft concise, tailored cover letters for high-fit roles.' },
-      { role: 'Q&A Strategist', step: 'draft_application_qa', type: 'LLM', model: 'gemini-3.8-flash', goal: 'Reuse approved Q&A Bank answers and draft missing ones.' },
+      { role: 'Matcher', step: 'score_fit', type: 'LLM', model: 'gemini-3.5-flash-lite', goal: 'Score candidate-job fit (0-100) and flag skill gaps.' },
+      { role: 'Writer', step: 'write_cover_letter', type: 'LLM', model: 'gemini-3.5-flash-lite', goal: 'Draft concise, tailored cover letters for high-fit roles.' },
+      { role: 'Q&A Strategist', step: 'draft_application_qa', type: 'LLM', model: 'gemini-3.5-flash-lite', goal: 'Reuse approved Q&A Bank answers and draft missing ones.' },
       { role: 'Orchestrator', step: 'queue_for_review', type: 'DB', model: 'Cloudflare DO', goal: 'Serialize runs, persist drafts in D1, and emit trace spans.' },
       { role: 'Applier', step: 'playwright_apply', type: 'TOOL', model: 'Local Chromium', goal: 'Prefill approved applications with human confirmation before submit.' }
     ];

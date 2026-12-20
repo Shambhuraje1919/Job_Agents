@@ -87,7 +87,7 @@ function createModel(env: Env): ChatGoogleGenerativeAI {
   }
   return new ChatGoogleGenerativeAI({
     apiKey: env.GEMINI_API_KEY,
-    model: env.GEMINI_MODEL || "gemini-3.8-flash",
+    model: env.GEMINI_MODEL || "gemini-3.5-flash-lite",
     temperature: 0.3,
   });
 }
@@ -137,7 +137,7 @@ async function traced<T>(
 }
 
 export function buildJobArmyGraph(env: Env, onStep?: StepCallback) {
-  const modelName = env.GEMINI_MODEL || "gemini-3.8-flash";
+  const modelName = env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const model = createModel(env);
 
   // Crew Role 1: Parallel per-board Scout Agents — each job board emits its own observable span

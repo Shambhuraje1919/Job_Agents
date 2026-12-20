@@ -47,12 +47,20 @@ export default {
     }
 
     if (pathname === "/api/health") {
-      return Response.json({ ok: true, model: env.GEMINI_MODEL || "gemini-3.8-flash" });
+      return Response.json({ ok: true, model: env.GEMINI_MODEL || "gemini-3.5-flash-lite" });
     }
 
     // Agent status
     if (pathname === "/api/status" && request.method === "GET") {
       return getAgentStub(env).fetch(new Request("https://agent/status"));
+    }
+
+    // Clear a stuck run lock after an abrupt crash/restart
+    if (pathname === "/api/reset" && request.method === "POST") {
+      if (!isAuthorized(request, env)) {
+        return Response.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      return getAgentStub(env).fetch(new Request("https://agent/reset", { method: "POST" }));
     }
 
     // Trigger LangGraph pipeline run via Durable Object Agent
@@ -227,7 +235,7 @@ export default {
         agent_name: "Matcher",
         span_name: "score_fit",
         span_type: "llm",
-        model: env.GEMINI_MODEL || "gemini-3.8-flash",
+        model: env.GEMINI_MODEL || "gemini-3.5-flash-lite",
         input_summary: "Evaluating Full-Stack AI Engineer @ Northstar Labs against resume & target roles.",
       });
       await finishSpan(env.DB, s2, {
@@ -242,7 +250,7 @@ export default {
         agent_name: "Writer",
         span_name: "write_cover_letter",
         span_type: "llm",
-        model: env.GEMINI_MODEL || "gemini-3.8-flash",
+        model: env.GEMINI_MODEL || "gemini-3.5-flash-lite",
         input_summary: "Drafting tailored cover letter (180-250 words) for Northstar Labs.",
       });
       await finishSpan(env.DB, s3, {
@@ -257,7 +265,7 @@ export default {
         agent_name: "Q&A Strategist",
         span_name: "draft_application_qa",
         span_type: "llm",
-        model: env.GEMINI_MODEL || "gemini-3.8-flash",
+        model: env.GEMINI_MODEL || "gemini-3.5-flash-lite",
         input_summary: "Checking 3 standard application questions against Q&A Memory Bank.",
       });
       await finishSpan(env.DB, s4, {
